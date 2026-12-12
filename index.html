@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalSnap — Private Browser Image Compressor</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 24px;
+    }
+    .container {
+      width: 100%;
+      max-width: 640px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+    }
+    h1 { font-size: 1.6rem; margin-bottom: 6px; }
+    .subtitle { color: var(--muted); font-size: 0.95rem; margin-bottom: 22px; }
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.06);
+    }
+    .drop-zone input { display: none; }
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 20px;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    select, input[type="range"] { width: 100%; }
+    select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .stats {
+      display: none;
+      margin-top: 22px;
+      padding: 16px;
+      background: var(--bg);
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      text-align: center;
+      margin-bottom: 16px;
+    }
+    .stat-label { font-size: 0.75rem; color: var(--muted); }
+    .stat-val { font-size: 1.05rem; font-weight: 600; margin-top: 4px; }
+    .preview {
+      max-width: 100%;
+      max-height: 260px;
+      display: block;
+      margin: 0 auto 16px;
+      border-radius: 8px;
+      object-fit: contain;
+    }
+    .btn {
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 600;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .note { font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>LocalSnap</h1>
+    <p class="subtitle">Compress and convert images directly in your browser. Nothing is uploaded.</p>
+
+    <div class="drop-zone" id="dropZone">
+      <p>Click to select an image or drag and drop here</p>
+      <p class="note">Supports PNG, JPEG, and WebP</p>
+      <input type="file" id="fileInput" accept="image/*" />
+    </div>
+
+    <div class="controls">
+      <div>
+        <label for="format">Output Format</label>
+        <select id="format">
+          <option value="image/webp">WebP (Smallest)</option>
+          <option value="image/jpeg">JPEG</option>
+          <option value="image/png">PNG (Lossless)</option>
+        </select>
+      </div>
+      <div>
+        <label for="quality">Quality: <span id="qualityVal">80%</span></label>
+        <input type="range" id="quality" min="10" max="100" value="80" />
+      </div>
+    </div>
+
+    <div class="stats" id="resultBox">
+      <img id="preview" class="preview" alt="Compressed preview" />
+      <div class="stats-grid">
+        <div>
+          <div class="stat-label">Original</div>
+          <div class="stat-val" id="origSize">-</div>
+        </div>
+        <div>
+          <div class="stat-label">Compressed</div>
+          <div class="stat-val" id="newSize">-</div>
+        </div>
+        <div>
+          <div class="stat-label">Saved</div>
+          <div class="stat-val" id="savedPct">-</div>
+        </div>
+      </div>
+      <button class="btn" id="downloadBtn">Download Compressed Image</button>
+    </div>
+  </div>
+
+  <script>
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const formatEl = document.getElementById('format');
+    const qualityEl = document.getElementById('quality');
+    const qualityVal = document.getElementById('qualityVal');
+    const resultBox = document.getElementById('resultBox');
+    const preview = document.getElementById('preview');
+    const origSizeEl = document.getElementById('origSize');
+    const newSizeEl = document.getElementById('newSize');
+    const savedPctEl = document.getElementById('savedPct');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    let currentFile = null;
+    let currentImage = null;
+    let outputBlobUrl = null;
+
+    const formatBytes = (bytes) => {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / 1048576).toFixed(2) + ' MB';
+    };
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files[0]) handleFile(e.target.files[0]);
+    });
+
+    qualityEl.addEventListener('input', () => {
+      qualityVal.textContent = qualityEl.value + '%';
+      if (currentImage) compressImage();
+    });
+
+    formatEl.addEventListener('change', () => {
+      qualityEl.disabled = formatEl.value === 'image/png';
+      if (currentImage) compressImage();
+    });
+
+    function handleFile(file) {
+      if (!file.type.startsWith('image/')) return;
+      currentFile = file;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          currentImage = img;
+          compressImage();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function compressImage() {
+      const canvas = document.createElement('canvas');
+      canvas.width = currentImage.naturalWidth;
+      canvas.height = currentImage.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(currentImage, 0, 0);
+
+      const mime = formatEl.value;
+      const quality = Number(qualityEl.value) / 100;
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        if (outputBlobUrl) URL.revokeObjectURL(outputBlobUrl);
+        outputBlobUrl = URL.createObjectURL(blob);
+
+        preview.src = outputBlobUrl;
+        origSizeEl.textContent = formatBytes(currentFile.size);
+        newSizeEl.textContent = formatBytes(blob.size);
+
+        const diff = ((currentFile.size - blob.size) / currentFile.size) * 100;
+        savedPctEl.textContent = diff >= 0 ? diff.toFixed(1) + '%' : '0%';
+        resultBox.style.display = 'block';
+      }, mime, quality);
+    }
+
+    downloadBtn.addEventListener('click', () => {
+      if (!outputBlobUrl || !currentFile) return;
+      const ext = formatEl.value.split('/')[1].replace('jpeg', 'jpg');
+      const baseName = currentFile.name.replace(/\.[^/.]+$/, '');
+      const a = document.createElement('a');
+      a.href = outputBlobUrl;
+      a.download = `${baseName}-compressed.${ext}`;
+      a.click();
+    });
+  </script>
+</body>
+</html>
